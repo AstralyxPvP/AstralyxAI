@@ -12,7 +12,7 @@ database_name = "astralyx-kb"
 database_id = "9257e878-be7c-4927-b4c4-ddb9c4753799"
 
 [vars]
-GEMINI_MODEL = "gemini-3.1-flash-lite-preview"
+GEMINI_MODEL = "gemma-4-31b-it"
 
 [observability.logs]
 enabled = true
