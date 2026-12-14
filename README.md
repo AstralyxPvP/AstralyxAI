@@ -46,7 +46,7 @@ Built entirely on **Cloudflare Workers** with zero server costs. Powered by Goog
 | Layer | Technology |
 |---|---|
 | Runtime | Cloudflare Workers (free tier) |
-| AI Model | Google Gemini (gemini-3.1-flash-lite-preview) |
+| AI Model | Google Gemini (gemini-3.5-flash-lite) |
 | Web Search | Serper.dev Google Search API |
 | Page Reading | Direct fetch + Jina.ai reader fallback |
 | Memory | Cloudflare KV |
@@ -111,7 +111,7 @@ Node.js is required if setting up from a PC. If you're on mobile only, all secre
 2. Click **Get API Key** → **Create API Key**
 3. Copy it → save as `GOOGLE_API_KEY`
 
-> Free tier gives you generous limits on `gemini-3.1-flash-lite-preview`. No credit card needed.
+> Free tier gives you generous limits on `gemini-3.5-flash-lite`. No credit card needed.
 
 ---
 
@@ -169,7 +169,7 @@ kv_namespaces = [
 ]
 
 [vars]
-GEMINI_MODEL = "gemini-3.1-flash-lite-preview"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 [observability.logs]
 enabled = true

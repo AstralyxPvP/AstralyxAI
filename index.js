@@ -7,7 +7,7 @@
 import { verifyKey } from 'discord-interactions';
 // Target channel for automatic AI responses
 const AUTO_CHAT_CHANNEL_ID = "1507631887957627000";
-const GEMINI_MODEL = "gemini-2.5-flash-preview-09-2025";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const API_BASE = "https://api.astralyxpvp.workers.dev/api/";
 
 // Precise Role ID Hierarchy List (Highest to Lowest)
@@ -125,7 +125,7 @@ export default {
   async fetch(request, env, ctx) {
     try {
       if (request.method !== 'POST') {
-        const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite-preview';
+        const model = env.GEMINI_MODEL || GEMINI_MODEL;
         const nowGMT = new Date().toUTCString();
         const html = `<!DOCTYPE html>
 <html lang="en">
@@ -750,7 +750,9 @@ async function handleGatewayForward(request, env) {
 
   } catch (err) {
     console.error("Gateway processing failed:", err);
-    return jsonResponse({ response: "⚠️ Failed to process auto-chat message in backend." }, 500);
+    // Return 200 with a user-facing message: the gateway bridge only forwards
+    // `response` bodies on a 2xx, so a 500 would leave the channel silent.
+    return jsonResponse({ response: "⚠️ Failed to process auto-chat message in backend." });
   }
 }
 /**
@@ -1014,6 +1016,19 @@ async function handleDeferredChat(interaction, prompt, channelId, userId, env, i
 
   } catch (error) {
     console.error("Deferred chat processing failed:", error);
+    // Never leave the user staring at a permanent "thinking…" state: replace
+    // the deferred response with a friendly failure notice.
+    try {
+      await fetch(patchUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: "❌ **AstralyxAI** couldn't generate a response right now. Please try again in a moment."
+        })
+      });
+    } catch (patchError) {
+      console.error("Failed to patch deferred chat error message:", patchError);
+    }
   }
 }
 
@@ -1113,7 +1128,7 @@ async function generateGeminiContent(contents, env) {
   let currentContents = [...contents];
 
   // Up to 5 loops of tool call resolution
-  for (let run = 1; run <= 8; run++) {
+  for (let run = 1; run <= 5; run++) {
     const payload = {
       contents: currentContents,
       systemInstruction: {
@@ -1129,12 +1144,25 @@ async function generateGeminiContent(contents, env) {
     });
 
     if (!response.ok) {
-      throw new Error(`API rejection: ${await response.text()}`);
+      const errorBody = await response.text();
+      console.error(`Gemini rejected model "${env.GEMINI_MODEL || GEMINI_MODEL}" (HTTP ${response.status}): ${errorBody}`);
+      throw new Error(`API rejection (HTTP ${response.status}): ${errorBody}`);
     }
 
     const json = await response.json();
     const candidate = json.candidates?.[0];
-    const parts = candidate?.content?.parts || [];
+
+    // Surface safety / policy blocks instead of silently returning nothing
+    if (json.promptFeedback?.blockReason) {
+      console.error(`Gemini blocked the prompt: ${json.promptFeedback.blockReason}`);
+      return `I can't help with that request (blocked: ${json.promptFeedback.blockReason}).`;
+    }
+    if (!candidate) {
+      console.error("Gemini returned no candidates:", JSON.stringify(json).slice(0, 1000));
+      return "I couldn't process that request right now. Please try again in a moment.";
+    }
+
+    const parts = candidate.content?.parts || [];
 
     // Intercept functionCalls
     const functionCallPart = parts.find(p => p.functionCall);
@@ -1171,9 +1199,11 @@ async function generateGeminiContent(contents, env) {
         result = { error: `Failed to execute: ${e.message}` };
       }
 
-      // Append tool result payload and re-evaluate
+      // Append tool result payload and re-evaluate.
+      // Gemini requires every Content.role to be "user" or "model"; function
+      // results are user-supplied input, so they go back as role "user".
       currentContents.push({
-        role: "function",
+        role: "user",
         parts: [{
           functionResponse: {
             name: name,
@@ -1185,9 +1215,18 @@ async function generateGeminiContent(contents, env) {
       continue;
     }
 
-    // Return standard text response once no calls are remaining
-    const responseText = parts.find(p => p.text)?.text;
-    return responseText || "I couldn't process that request.";
+    // Return the final answer text, ignoring hidden "thought" parts
+    const answerText = parts
+      .filter(p => typeof p.text === 'string' && !p.thought)
+      .map(p => p.text)
+      .join('')
+      .trim();
+
+    if (!answerText) {
+      console.error(`Gemini returned no answer text (finishReason: ${candidate.finishReason}).`);
+      return "I couldn't process that request.";
+    }
+    return answerText;
   }
 
   throw new Error("Maximum function resolution loop limit exceeded.");
